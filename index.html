@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="description" content="직사각형 화단의 식재 수량과 좌표를 계산합니다.">
+<title>식재 그리드 · Planting Grid</title>
+<style>
+:root{color-scheme:light;--paper:#f6f7ee;--ink:#173023;--muted:#455a48;--green:#225d41;--border:#cbd5c5;--card:#fffef8}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.6 system-ui,sans-serif}
+main{width:min(1040px,100%);margin:auto;padding:clamp(20px,5vw,64px) clamp(16px,4vw,40px)}
+header{margin-bottom:1.8rem}
+.kicker{margin:0;color:var(--green);font-size:.75rem;font-weight:750;letter-spacing:.16em}
+h1{font-size:clamp(2.35rem,7vw,4.6rem);line-height:1.08;margin:.25rem 0 .55rem;letter-spacing:-.065em}
+h2{font-size:1.15rem;margin:0 0 .7rem}
+p{margin:.45rem 0}
+header p:not(.kicker),.hint,footer{color:var(--muted)}
+.work{display:grid;gap:1rem;grid-template-columns:minmax(0,1fr) minmax(0,1.55fr);align-items:start}
+.panel{min-width:0;background:var(--card);border:1px solid var(--border);border-radius:16px;padding:clamp(16px,3vw,26px)}
+.fields{display:grid;grid-template-columns:1fr 1fr;gap:.8rem}
+label{display:block;font-size:.85rem;font-weight:650}
+label:last-child{grid-column:1/-1}
+input{width:100%;margin-top:.3rem;padding:.55rem .65rem;border:1px solid #8b9e8d;border-radius:8px;color:var(--ink);background:#fff;font:inherit}
+button{min-height:44px;margin-top:1rem;border:1px solid var(--green);background:var(--green);color:#fff;border-radius:8px;padding:.55rem .9rem;font:inherit;font-weight:650;cursor:pointer}
+button.secondary{background:transparent;color:var(--green)}
+button:disabled{opacity:.48;cursor:not-allowed}
+:focus-visible{outline:3px solid #017461;outline-offset:3px}
+.hint,footer{font-size:.85rem}
+#summary{margin:0;font-size:1.65rem;font-weight:750;line-height:1.35}
+#summary.error{font-size:1rem;color:#8c281e}
+#detail{min-height:1.5em}
+#map{box-sizing:border-box;display:block;width:100%;height:clamp(160px,37vw,295px);padding:12px;margin-top:.8rem;background:#eef3e9;border-radius:10px}
+#map[hidden]{display:none}
+footer{margin-top:1.2rem}
+@media(max-width:690px){.work{grid-template-columns:1fr}}
+</style>
+</head>
+<body><main>
+<header>
+<p class="kicker">PLANTING GRID</p><h1>식재 그리드</h1>
+<p>화단 크기와 식물 간격을 넣으면 몇 포기가 들어가는지, 어디에 심으면 되는지 보여줘요.</p>
+</header>
+<div class="work">
+<section class="panel" aria-labelledby="input-title">
+<h2 id="input-title">화단 치수</h2>
+<form id="grid-form">
+<div class="fields">
+<label>가로 (cm)<input name="width" type="number" min="0.1" max="10000" step="0.1" value="240" required></label>
+<label>세로 (cm)<input name="height" type="number" min="0.1" max="10000" step="0.1" value="120" required></label>
+<label>가로 간격 (cm)<input name="spacingX" type="number" min="0.1" max="10000" step="0.1" value="30" required></label>
+<label>세로 간격 (cm)<input name="spacingY" type="number" min="0.1" max="10000" step="0.1" value="30" required></label>
+<label>가장자리 최소 여백 (cm)<input name="margin" type="number" min="0" max="10000" step="0.1" value="15" required></label>
+</div>
+<button type="submit">배치 계산</button>
+<p class="hint">간격은 식물 중심끼리의 거리예요. 가로·세로의 남는 공간은 각각 양쪽에 절반씩 나눠요.</p>
+</form>
+</section>
+<section class="panel" aria-labelledby="result-title">
+<h2 id="result-title">배치 결과</h2>
+<p id="summary" role="status"></p><p id="detail" class="hint"></p>
+<svg id="map" role="img" aria-label="식재 위치 평면도" xmlns="http://www.w3.org/2000/svg"></svg>
+<p class="hint">좌표 기준: 왼쪽 위 모서리 (0, 0). x는 오른쪽, y는 아래쪽으로 증가해요.</p>
+<button id="download" type="button" class="secondary" disabled>좌표 CSV 저장</button>
+</section>
+</div>
+<footer>직사각형 화단의 정렬 배치 초안용이에요. 수종에 맞는 간격은 직접 정해 주세요. 입력값은 서버로 전송하지 않아요.</footer>
+<noscript>이 계산기는 자바스크립트가 필요해요.</noscript>
+</main>
+<script id="calculator-core">
+"use strict";
+const maxPlants = 2500;
+
+function toMm(value, label, minimum) {
+  if (typeof value !== "number" && (typeof value !== "string" || !value.trim())) {
+    throw new RangeError(label + " 값을 입력해 주세요.");
+  }
+  const scaled = Number(value) * 10;
+  const mm = Math.round(scaled);
+  if (!Number.isFinite(scaled) || mm < minimum || mm > 100000 || Math.abs(scaled - mm) > 1e-7) {
+    throw new RangeError(label + " 값은 " + (minimum / 10) + "~10000cm 범위에서 소수 첫째 자리까지 입력해 주세요.");
+  }
+  return mm;
+}
+
+function axis(length, spacing, margin) {
+  const usable = length - 2 * margin;
+  if (usable < 0) return {count: 0, offset: 0};
+  const count = Math.floor(usable / spacing) + 1;
+  return {count, offset: (length - (count - 1) * spacing) / 2};
+}
+
+function calculateGrid(input) {
+  const width = toMm(input.width, "가로", 1);
+  const height = toMm(input.height, "세로", 1);
+  const sx = toMm(input.spacingX, "가로 간격", 1);
+  const sy = toMm(input.spacingY, "세로 간격", 1);
+  const margin = toMm(input.margin, "여백", 0);
+  const x = axis(width, sx, margin);
+  const y = axis(height, sy, margin);
+  const count = x.count * y.count;
+  if (count > maxPlants) throw new RangeError("한 번에 2,500포기까지 표시할 수 있어요. 화단을 나누거나 간격을 늘려 주세요.");
+  const points = [];
+  if (count > 0) {
+    for (let row = 0; row < y.count; row++) {
+      for (let col = 0; col < x.count; col++) {
+        points.push({row: row + 1, col: col + 1, x: (x.offset + sx * col) / 10, y: (y.offset + sy * row) / 10});
+      }
+    }
+  }
+  return {width: width / 10, height: height / 10, columns: x.count, rows: y.count, xMargin: x.offset / 10, yMargin: y.offset / 10, points};
+}
+
+function gridCsv(points) {
+  return ["row,column,x_cm,y_cm", ...points.map(p => [p.row,p.col,p.x,p.y].join(","))].join("\r\n") + "\r\n";
+}
+</script>
+<script>
+"use strict";
+const form = document.getElementById("grid-form");
+const summary = document.getElementById("summary");
+const detail = document.getElementById("detail");
+const map = document.getElementById("map");
+const download = document.getElementById("download");
+const ns = "http://www.w3.org/2000/svg";
+let latest;
+
+function svgNode(tag, attrs) {
+  const node = document.createElementNS(ns, tag);
+  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, value);
+  return node;
+}
+
+function render(grid) {
+  const {width, height, columns, rows, points, xMargin, yMargin} = grid;
+  const hasPlants = points.length > 0;
+  summary.classList.remove("error");
+  summary.textContent = hasPlants ? points.length.toLocaleString("ko-KR") + "포기 · " + columns + "열 × " + rows + "행" : "배치할 수 있는 식물이 없어요";
+  detail.textContent = hasPlants ? "실제 여백: 좌우 각각 " + xMargin + "cm · 상하 각각 " + yMargin + "cm" : "가장자리 여백을 줄이거나 화단 크기를 늘려 보세요.";
+  map.hidden = false;
+  map.setAttribute("aria-label", width + " × " + height + "cm 화단, " + points.length + "개 위치");
+  map.setAttribute("viewBox", "0 0 " + width + " " + height);
+  const drawing = document.createDocumentFragment();
+  drawing.append(svgNode("rect", {width, height, fill:"#e2ebd9", stroke:"#73947c", "stroke-width":1, "vector-effect":"non-scaling-stroke"}));
+  const radius = Math.min(width, height, Number(form.elements.spacingX.value), Number(form.elements.spacingY.value)) * 0.23;
+  for (const point of points) {
+    drawing.append(svgNode("circle", {cx:point.x, cy:point.y, r:radius, fill:"#225d41"}));
+  }
+  map.replaceChildren(drawing);
+  download.disabled = !hasPlants;
+}
+
+function update() {
+  try {
+    latest = calculateGrid(Object.fromEntries(new FormData(form)));
+    render(latest);
+  } catch (error) {
+    latest = undefined;
+    summary.classList.add("error");
+    summary.textContent = error instanceof RangeError ? error.message : "배치를 계산하지 못했어요.";
+    detail.textContent = "";
+    map.replaceChildren();
+    map.hidden = true;
+    download.disabled = true;
+  }
+}
+
+form.addEventListener("submit", event => {event.preventDefault(); update();});
+form.addEventListener("input", () => {
+  latest = undefined;
+  download.disabled = true;
+  summary.classList.remove("error");
+  summary.textContent = "치수가 바뀌었어요";
+  detail.textContent = "배치 계산을 다시 눌러 주세요.";
+  map.replaceChildren();
+  map.hidden = true;
+});
+download.addEventListener("click", () => {
+  if (!latest?.points.length) return;
+  const url = URL.createObjectURL(new Blob([gridCsv(latest.points)], {type:"text/csv;charset=utf-8"}));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "planting-grid.csv";
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+update();
+</script>
+</body></html>
